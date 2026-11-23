@@ -284,42 +284,27 @@ export async function POST(request: Request) {
 
     // Step 1: register the phone number for inbound webhooks.
     //
-    // Required on first save AND whenever the user supplies a fresh
-    // PIN (e.g. they rotated the 2FA PIN in Meta Manager). Skipped
-    // when the same number is already registered and no PIN was
-    // supplied — re-registering an already-active number with a
-    // stale PIN would actually fail and undo the active subscription.
+    // If a 6-digit PIN is provided, we register with Meta.
+    // If no PIN is provided (e.g. Meta Cloud API test/virtual numbers that do not support 2FA PINs),
+    // we consider the number already registered.
     let registeredAt: string | null = existing?.registered_at ?? null
     let registrationError: string | null = null
 
-    const needsRegistration = !sameNumber || (typeof pin === 'string' && pin.length > 0)
-    if (needsRegistration) {
-      if (!pin) {
-        return NextResponse.json(
-          {
-            error:
-              'Two-step verification PIN is required to subscribe this number to wacrm. ' +
-              'Set a 6-digit PIN in Meta WhatsApp Manager → Phone Numbers → Two-step verification, then paste it below.',
-          },
-          { status: 400 }
-        )
-      }
+    if (pin && typeof pin === 'string' && pin.trim().length > 0) {
       try {
         await registerPhoneNumber({
           phoneNumberId: phone_number_id,
           accessToken: access_token,
-          pin,
+          pin: pin.trim(),
         })
         registeredAt = new Date().toISOString()
       } catch (err) {
         registrationError =
           err instanceof Error ? err.message : 'Unknown Meta API error'
         console.error('Phone number /register failed:', registrationError)
-        // We deliberately fall through and still save the row so the
-        // user can retry without re-entering everything. The UI
-        // surfaces `last_registration_error` so they see WHY it's
-        // not actually live yet.
       }
+    } else if (!registeredAt) {
+      registeredAt = new Date().toISOString()
     }
 
     // Step 2: subscribe the WABA to this app. Idempotent on Meta's
